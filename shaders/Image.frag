@@ -75,10 +75,10 @@ float alturaTerreno(vec2 xz)
 // o fator mantém os passos conservadores nas montanhas íngremes)
 float distTerreno(vec3 p)
 {
-    // Acima de 18 u o terreno (máx. ~13 u) está sempre muito abaixo: devolve um
-    // limite inferior conservador sem pagar o FBM para raios que vão ao céu.
+    // Acima de 18 u o terreno (máx. ~13 u) está sempre pelo menos ~1.8 abaixo:
+    // devolve um limite inferior conservador sem pagar o FBM para raios ao céu.
     if (p.y > 18.0)
-        return (p.y - 18.0) * 0.45;
+        return (p.y - 14.0) * 0.45;
     return (p.y - alturaTerreno(p.xz)) * 0.45;
 }
 
@@ -88,9 +88,9 @@ float distTerreno(vec3 p)
 
 // Mesma distribuição da versão em malha: um anel perto do artefato,
 // rochas espalhadas até ~40 u e 8 cacos altos no horizonte. Hash decide tudo.
-// Posições, raios e cores das rochas já resolvidos: o hash determinístico é
-// avaliado uma única vez aqui, em vez de custar 16 hashes + alturaTerreno por
-// passo de marcha. São as mesmas 16 rochas válidas da geração procedural.
+// Posições XZ, raios e cores das rochas já resolvidos: o hash determinístico
+// é avaliado uma única vez aqui, em vez de custar 16 hashes por passo de
+// marcha. O Y continua preso ao alturaTerreno, calculado só para candidatos.
 const vec3 ROCHAS_POS[16] = vec3[16](
     vec3(7.500000, 0.217945, 0.000000),
     vec3(-6.902576, 0.068324, -4.407137),
@@ -159,15 +159,17 @@ Surface supRochas(vec3 p)
         vec3 centro = ROCHAS_POS[i];
         vec3 raios = ROCHAS_RAIOS[i];
 
-        // Teste barato em XZ: pula a rocha se o raio passa longe dela
+        // Teste barato em XZ antes de qualquer altura: só candidatos próximos
+        // pagam o FBM do terreno para afundar a rocha no solo atual.
         float limite = max(raios.x, max(raios.y, raios.z)) + 4.0;
         vec2 dxz = p.xz - centro.xz;
         if (dot(dxz, dxz) > limite * limite)
             continue;
 
-        vec3 rp = p - centro;
+        float cy = alturaTerreno(centro.xz) - 0.15 * raios.y;
+        vec3 rp = vec3(p.x - centro.x, p.y - cy, p.z - centro.z);
         // Elipsoide achatada no solo: forma rochosa sem ruído por passo
-        float d = max(ellipsoidDist(rp, raios), (centro.y - 0.45 * raios.y) - p.y);
+        float d = max(ellipsoidDist(rp, raios), (cy - 0.45 * raios.y) - p.y);
         if (d < melhor.d)
             melhor = surf(d, ROCHAS_COR[i], 0.2, 0.6, 0.05);
     }
