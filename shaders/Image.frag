@@ -13,6 +13,8 @@ uniform float uFratura;       // 0..1: progresso da fratura/transição
 uniform float uTempoSala;          // segundos desde que a sala apareceu (-1 = ainda não)
 uniform float uPreto;          // 1 = tela preta (fim)
 uniform float uAspectoSala;     // largura/altura da foto
+uniform vec3 uParticulasPos[32]; // órbitas já calculadas no quadro atual
+uniform vec3 uParticulasCor[32]; // cor * intensidade de cada partícula
 
 out vec4 C;
 
@@ -73,6 +75,10 @@ float alturaTerreno(vec2 xz)
 // o fator mantém os passos conservadores nas montanhas íngremes)
 float distTerreno(vec3 p)
 {
+    // Acima de 18 u o terreno (máx. ~13 u) está sempre muito abaixo: devolve um
+    // limite inferior conservador sem pagar o FBM para raios que vão ao céu.
+    if (p.y > 18.0)
+        return (p.y - 18.0) * 0.45;
     return (p.y - alturaTerreno(p.xz)) * 0.45;
 }
 
@@ -82,6 +88,64 @@ float distTerreno(vec3 p)
 
 // Mesma distribuição da versão em malha: um anel perto do artefato,
 // rochas espalhadas até ~40 u e 8 cacos altos no horizonte. Hash decide tudo.
+// Posições, raios e cores das rochas já resolvidos: o hash determinístico é
+// avaliado uma única vez aqui, em vez de custar 16 hashes + alturaTerreno por
+// passo de marcha. São as mesmas 16 rochas válidas da geração procedural.
+const vec3 ROCHAS_POS[16] = vec3[16](
+    vec3(7.500000, 0.217945, 0.000000),
+    vec3(-6.902576, 0.068324, -4.407137),
+    vec3(-9.878576, -0.130129, -3.291880),
+    vec3(-6.429398, -0.135303, -7.083916),
+    vec3(1.608295, 0.024145, -8.272814),
+    vec3(-7.368134, -0.068033, -5.883919),
+    vec3(5.384754, -0.058323, 6.314948),
+    vec3(7.113986, 0.001067, 3.630409),
+    vec3(38.380641, 0.861965, -5.557605),
+    vec3(-17.885931, 0.166389, -23.442749),
+    vec3(-34.785789, 0.895365, 15.489441),
+    vec3(-9.568602, 0.348561, 18.057252),
+    vec3(36.172216, 0.170080, 12.459247),
+    vec3(22.355135, -1.509240, -6.417023),
+    vec3(19.004833, -0.705340, -16.503681),
+    vec3(30.733289, -1.255017, -23.937183)
+);
+const vec3 ROCHAS_RAIOS[16] = vec3[16](
+    vec3(0.320000, 0.240000, 0.400000),
+    vec3(0.526312, 0.323169, 0.439336),
+    vec3(0.687930, 0.802594, 0.820278),
+    vec3(1.353733, 0.912017, 1.049027),
+    vec3(0.556206, 0.352931, 0.568390),
+    vec3(0.637613, 0.484930, 0.613358),
+    vec3(1.166585, 1.038115, 1.033829),
+    vec3(0.997053, 1.037861, 1.020791),
+    vec3(0.784669, 0.483919, 0.626983),
+    vec3(1.311043, 0.946388, 1.194473),
+    vec3(1.574961, 0.996934, 1.504277),
+    vec3(1.082091, 0.801232, 1.279204),
+    vec3(1.561877, 4.456566, 1.561877),
+    vec3(1.337783, 7.495302, 1.337783),
+    vec3(1.181291, 7.932320, 1.181291),
+    vec3(1.251710, 7.606926, 1.251710)
+);
+const vec3 ROCHAS_COR[16] = vec3[16](
+    vec3(0.120000, 0.096000, 0.168000),
+    vec3(0.150325, 0.120260, 0.210456),
+    vec3(0.141918, 0.113535, 0.198686),
+    vec3(0.135610, 0.108488, 0.189853),
+    vec3(0.132600, 0.106080, 0.185641),
+    vec3(0.170408, 0.136327, 0.238571),
+    vec3(0.135356, 0.108285, 0.189499),
+    vec3(0.153321, 0.122657, 0.214649),
+    vec3(0.147670, 0.118136, 0.206738),
+    vec3(0.145683, 0.116547, 0.203957),
+    vec3(0.132377, 0.105902, 0.185328),
+    vec3(0.156306, 0.125045, 0.218829),
+    vec3(0.110000, 0.090000, 0.190000),
+    vec3(0.110000, 0.090000, 0.190000),
+    vec3(0.110000, 0.090000, 0.190000),
+    vec3(0.110000, 0.090000, 0.190000)
+);
+
 Surface supRochas(vec3 p)
 {
     Surface melhor;
@@ -90,44 +154,22 @@ Surface supRochas(vec3 p)
     // raios para o céu ou muito longe pulam o laço inteiro
     if (p.y > 14.0 || p.y < -2.0 || dot(p.xz, p.xz) > 52.0 * 52.0)
         return melhor;
-    // 18 rochas (8 perto + 6 espalhadas + 4 cacos): a distribuição é a da
-    // versão em malha reduzida - cada iteração custa um hash + teste por
-    // passo de marcha, então menos rochas = FPS direto
-    for (int i = 0; i < 18; i++) {
-        float fi = float(i);
-        bool caco = (i >= 14);
-        float ang = hash11(fi * 5.31) * 6.2831;
-        float rad = caco ? 18.0 + hash11(fi * 3.17) * 27.0
-                : (i < 10 ? 7.5 + hash11(fi * 1.77) * 3.5
-                          : 13.0 + hash11(fi * 1.93) * 27.0);
-        // Deixa livre o setor entre a câmera inicial e o artefato
-        if (!caco && rad < 13.0 && abs(ang - 1.5708) < 0.6)
-            continue;
 
-        float tamanho = caco ? 1.0 + hash11(fi * 7.71) * 0.6
-                 : (i < 10 ? 0.4 + hash11(fi * 9.13) * 0.7
-                           : 0.6 + hash11(fi * 9.13) * 1.4);
-        vec3 raios = caco ? vec3(tamanho, 4.0 + hash11(fi * 4.33) * 5.0, tamanho)
-                           : vec3(tamanho * (0.8 + 0.5 * hash11(fi * 2.31)),
-                                  tamanho * (0.6 + 0.5 * hash11(fi * 3.97)), tamanho);
+    for (int i = 0; i < 16; i++) {
+        vec3 centro = ROCHAS_POS[i];
+        vec3 raios = ROCHAS_RAIOS[i];
 
         // Teste barato em XZ: pula a rocha se o raio passa longe dela
         float limite = max(raios.x, max(raios.y, raios.z)) + 4.0;
-        vec2 dxz = p.xz - vec2(cos(ang), sin(ang)) * rad;
+        vec2 dxz = p.xz - centro.xz;
         if (dot(dxz, dxz) > limite * limite)
             continue;
 
-        vec3 centro = vec3(cos(ang) * rad, 0.0, sin(ang) * rad);
-        centro.y = alturaTerreno(centro.xz) - 0.15 * raios.y;
         vec3 rp = p - centro;
-
         // Elipsoide achatada no solo: forma rochosa sem ruído por passo
         float d = max(ellipsoidDist(rp, raios), (centro.y - 0.45 * raios.y) - p.y);
-        if (d < melhor.d) {
-            vec3 base = caco ? vec3(0.11, 0.09, 0.19)
-                              : vec3(0.15, 0.12, 0.21) * (0.8 + 0.4 * hash11(fi * 11.3));
-            melhor = surf(d, base, 0.2, 0.6, 0.05);
-        }
+        if (d < melhor.d)
+            melhor = surf(d, ROCHAS_COR[i], 0.2, 0.6, 0.05);
     }
     return melhor;
 }
@@ -242,7 +284,7 @@ float sombraSuave(vec3 ro, vec3 rd, float tMax, bool comRochas)
     for (int i = 0; i < 16; i++) {
         float h = comRochas ? distGeral(ro + rd * t).d : distGeralSemRochas(ro + rd * t).d;
         res = min(res, 10.0 * h / t);
-        t += clamp(h, 0.04, 0.8);
+        t += clamp(h, 0.04, 1.2);
         if (res < 0.005 || t > tMax)
             break;
     }
@@ -320,19 +362,12 @@ vec3 brilhoParticulas(vec3 ro, vec3 rd, float tMax)
         return vec3(0.0);
     vec3 acum = vec3(0.0);
     for (int i = 0; i < 32; i++) {
-        float fi = float(i);
-        float anel = mod(fi, 4.0);
-        float raio = 1.4 + anel * 0.45 + hash11(fi * 1.7) * 0.15;
-        float veloc = (0.5 + 0.4 * anel) * (0.6 + 0.4 * hash11(fi * 3.3));
-        float fase = hash11(fi * 11.1) * 6.2831;
-        float a = uTime * veloc + fase;
-        float inclin = anel * 0.5 - 0.7;
-        vec3 posicao = centro + vec3(cos(a) * raio, sin(a * 0.7 + fi) * 0.35 + inclin * 0.2, sin(a) * raio);
+        vec3 posicao = uParticulasPos[i];
         float t = dot(posicao - ro, rd);
         if (t > 0.3 && t < tMax) {
             vec3 q = ro + t * rd;
             float d = length(q - posicao);
-            acum += mix(CYAN, MAGENTA, hash11(fi * 0.9)) * exp(-d * d * 60.0) * 0.45;
+            acum += uParticulasCor[i] * exp(-d * d * 60.0);
         }
     }
     return acum * uParticulas;

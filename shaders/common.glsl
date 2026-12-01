@@ -6,6 +6,9 @@ uniform float uTime;        // tempo do artefato (velocidade controlada pela nar
 uniform vec3 uDirLuz;     // direção que aponta PARA a estrela principal
 uniform vec3 uPosCam;       // posição da câmera no mundo
 uniform float uBrilhoNucleo;    // intensidade do núcleo (controlada pela narrativa)
+uniform vec3 uCentroArtefato;  // posição do núcleo neste quadro
+uniform float uPulsoNucleo;   // pulso do núcleo neste quadro
+uniform vec3 uCorNucleo;      // cor emissiva do núcleo já com o brilho da narrativa
 uniform float uParticulas;   // quantidade de partículas orbitais (0 a 1)
 
 #define PI 3.14159265359
@@ -199,20 +202,11 @@ const vec3 CYAN = vec3(0.15, 0.95, 1.0);
 const vec3 MAGENTA = vec3(1.0, 0.22, 0.70);
 
 // O artefato flutua lentamente para cima e para baixo
-vec3 centroArtefato()
-{
-    return ARTIFACT_CENTER + vec3(0.0, 0.12 * sin(uTime * 0.6), 0.0);
-}
-
-float pulsoNucleo()
-{
-    return 0.5 + 0.5 * sin(uTime * 1.8);
-}
-
-vec3 corNucleo()
-{
-    return mix(CYAN, MAGENTA, 0.15 + 0.15 * sin(uTime * 0.4)) * uBrilhoNucleo;
-}
+// Centro, pulso e cor do núcleo chegam prontos por uniforme: são os mesmos para
+// todos os pixels do quadro, então calculá-los aqui repetiria senos à toa.
+vec3 centroArtefato() { return uCentroArtefato; }
+float pulsoNucleo() { return uPulsoNucleo; }
+vec3 corNucleo() { return uCorNucleo; }
 
 // Luz pontual emitida pelo núcleo do artefato
 vec3 luzNucleo(vec3 p, vec3 n)

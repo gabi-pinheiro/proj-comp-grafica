@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -49,6 +50,17 @@ struct CameraOrbita {
 
 // Foto revelada no fim da narrativa (pasta assets/ do projeto)
 const char* IMAGEM_SALA = "sala-each.jpg";
+
+// Mesmas constantes da paleta do shader, para pré-calcular o núcleo no CPU
+const glm::vec3 COR_CIAN(0.15f, 0.95f, 1.0f);
+const glm::vec3 COR_MAGENTA(1.0f, 0.22f, 0.70f);
+
+// Mesmo hash determinístico do GLSL, usado uma vez por quadro nas partículas
+static float hash11(float n)
+{
+    float x = std::sin(double(n)) * 43758.5453123f;
+    return x - std::floor(x);
+}
 
 static CameraOrbita cam;
 static bool arrastando = false;
@@ -189,8 +201,11 @@ int main()
 
     // A cena é 100% ray marching: cada pixel custa uma marcha inteira. Em GPUs
     // fracas isso fica lento, então marchamos numa textura menor e só esticamos
-    // a imagem na janela (o passe final é 2D, não rasterização da cena).
-    const float ESCALA_INTERNA = 0.75f;
+    // a imagem na janela (o passe final é 2D, não rasterização da cena). A escala
+    // sobe/desce devagar conforme o FPS para segurar ~30 quadros sem oscilar.
+    const float ESCALA_MIN = 0.55f;
+    const float ESCALA_MAX = 0.75f;
+    float escalaInterna = ESCALA_MAX;
     GLuint fboCena = 0, texCena = 0;
     glGenFramebuffers(1, &fboCena);
     glGenTextures(1, &texCena);
@@ -285,11 +300,36 @@ int main()
             quadro.velAnimacao = 1.0f;
         }
 
+        // Valores do quadro que antes eram recalculados em cada pixel do shader:
+        // centro/pulso/cor do núcleo e as 32 órbitas das partículas.
+        float tempoArtefato = float(tempoAnim) * quadro.velAnimacao;
+        glm::vec3 centroArtefatoC(0.0f, 2.6f + 0.12f * std::sin(tempoArtefato * 0.6f), 0.0f);
+        float pulsoNucleoC = 0.5f + 0.5f * std::sin(tempoArtefato * 1.8f);
+        glm::vec3 corNucleoC = glm::mix(COR_CIAN, COR_MAGENTA, 0.15f + 0.15f * std::sin(tempoArtefato * 0.4f)) * quadro.brilhoNucleo;
+
+        float posPart[32 * 3];
+        float corPart[32 * 3];
+        for (int i = 0; i < 32; i++) {
+            float fi = float(i);
+            float anel = float(i % 4);
+            float raio = 1.4f + anel * 0.45f + hash11(fi * 1.7f) * 0.15f;
+            float veloc = (0.5f + 0.4f * anel) * (0.6f + 0.4f * hash11(fi * 3.3f));
+            float fase = hash11(fi * 11.1f) * 6.2831853f;
+            float a = tempoArtefato * veloc + fase;
+            float inclin = anel * 0.5f - 0.7f;
+            glm::vec3 pos = centroArtefatoC + glm::vec3(std::cos(a) * raio,
+                                                         std::sin(a * 0.7f + fi) * 0.35f + inclin * 0.2f,
+                                                         std::sin(a) * raio);
+            glm::vec3 cor = glm::mix(COR_CIAN, COR_MAGENTA, hash11(fi * 0.9f)) * 0.45f;
+            posPart[i * 3 + 0] = pos.x; posPart[i * 3 + 1] = pos.y; posPart[i * 3 + 2] = pos.z;
+            corPart[i * 3 + 0] = cor.x; corPart[i * 3 + 1] = cor.y; corPart[i * 3 + 2] = cor.z;
+        }
+
         // Textura interna em resolução reduzida (recriada se a janela mudar)
         int largFb, altFb;
         glfwGetFramebufferSize(janela, &largFb, &altFb);
-        int rw = std::max(1, int(largFb * ESCALA_INTERNA));
-        int rh = std::max(1, int(altFb * ESCALA_INTERNA));
+        int rw = std::max(1, int(largFb * escalaInterna));
+        int rh = std::max(1, int(altFb * escalaInterna));
         if (rw != largInterna || rh != altInterna) {
             largInterna = rw;
             altInterna = rh;
@@ -317,7 +357,12 @@ int main()
 
         uniforme(progImagem, "iResolution", resolucao);
         uniforme(progImagem, "iTime", float(tempoAnim));
-        uniforme(progImagem, "uTime", float(tempoAnim) * quadro.velAnimacao);
+        uniforme(progImagem, "uTime", tempoArtefato);
+        uniforme(progImagem, "uCentroArtefato", centroArtefatoC);
+        uniforme(progImagem, "uPulsoNucleo", pulsoNucleoC);
+        uniforme(progImagem, "uCorNucleo", corNucleoC);
+        glUniform3fv(glGetUniformLocation(progImagem, "uParticulasPos"), 32, posPart);
+        glUniform3fv(glGetUniformLocation(progImagem, "uParticulasCor"), 32, corPart);
         uniforme(progImagem, "uPosCam", posCam);
         uniforme(progImagem, "uAlvoCam", alvoCam);
         uniforme(progImagem, "uBrilhoNucleo", quadro.brilhoNucleo);
@@ -339,9 +384,14 @@ int main()
         // FPS no título da janela
         quadrosFps++;
         if (agora - timerFps > 0.5) {
+            double fpsAgora = quadrosFps / (agora - timerFps);
             char titulo[64];
-            std::snprintf(titulo, sizeof(titulo), "The Anomaly - %.0f FPS", quadrosFps / (agora - timerFps));
+            std::snprintf(titulo, sizeof(titulo), "The Anomaly - %.0f FPS", fpsAgora);
             glfwSetWindowTitle(janela, titulo);
+            if (fpsAgora < 28.0 && escalaInterna > ESCALA_MIN)
+                escalaInterna = std::max(ESCALA_MIN, escalaInterna - 0.05f);
+            else if (fpsAgora > 35.0 && escalaInterna < ESCALA_MAX)
+                escalaInterna = std::min(ESCALA_MAX, escalaInterna + 0.025f);
             timerFps = agora;
             quadrosFps = 0;
         }
