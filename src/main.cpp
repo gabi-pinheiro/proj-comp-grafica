@@ -203,7 +203,7 @@ int main()
     // fracas isso fica lento, então marchamos numa textura menor e só esticamos
     // a imagem na janela (o passe final é 2D, não rasterização da cena). A escala
     // sobe/desce devagar conforme o FPS para segurar ~30 quadros sem oscilar.
-    const float ESCALA_MIN = 0.55f;
+    const float ESCALA_MIN = 0.50f;
     const float ESCALA_MAX = 0.75f;
     float escalaInterna = ESCALA_MAX;
     GLuint fboCena = 0, texCena = 0;
@@ -389,7 +389,7 @@ int main()
             std::snprintf(titulo, sizeof(titulo), "The Anomaly - %.0f FPS", fpsAgora);
             glfwSetWindowTitle(janela, titulo);
             if (fpsAgora < 28.0 && escalaInterna > ESCALA_MIN)
-                escalaInterna = std::max(ESCALA_MIN, escalaInterna - 0.05f);
+                escalaInterna = std::max(ESCALA_MIN, escalaInterna - 0.075f);
             else if (fpsAgora > 35.0 && escalaInterna < ESCALA_MAX)
                 escalaInterna = std::min(ESCALA_MAX, escalaInterna + 0.025f);
             timerFps = agora;
